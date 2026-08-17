@@ -59,6 +59,17 @@ void luaA_screen_emit_viewports(lua_State *L);
 void luaA_screen_emit_primary_changed(lua_State *L, screen_t *screen);
 screen_t *luaA_screen_getbycoord(lua_State *L, int x, int y);
 
+/* Geometry-based screen/monitor mapping.
+ *
+ * A fake screen (screen.fake_add) has no Monitor, so the pointer-based
+ * luaA_screen_get_by_monitor()/luaA_monitor_get_by_screen() pair cannot answer
+ * "who owns this area" for it. These two resolve by geometry instead and must
+ * be used wherever a virtual screen is a legitimate answer. */
+Monitor *screen_get_monitor(lua_State *L, screen_t *screen);
+screen_t *screen_owner_of(lua_State *L, int x, int y, Monitor *fallback);
+bool screen_intersects_monitor(lua_State *L, screen_t *screen, Monitor *m);
+size_t screen_list_for_monitor(lua_State *L, Monitor *m, screen_t **out, size_t max);
+
 /* Screen geometry and workarea updates */
 void luaA_screen_update_geometry(lua_State *L, screen_t *screen);
 void screen_update_workarea(screen_t *screen);

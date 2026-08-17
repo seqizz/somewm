@@ -426,6 +426,112 @@ luaA_screen_getbycoord(lua_State *L, int x, int y)
 	return nearest;
 }
 
+/** Monitor a screen lives on, fake screens included
+ *
+ * Monitor-backed screens answer with their own monitor. A fake screen has none,
+ * so the monitor covering the middle of its area is used. Everything that needs
+ * to talk to wlroots on behalf of a screen (arrange, damage, cursor) has to go
+ * through here, otherwise it silently does nothing for virtual screens.
+ *
+ * \param L Lua state (unused, kept for symmetry with the other helpers)
+ * \param screen Screen to resolve
+ * \return Monitor or NULL when the screen covers no output
+ */
+Monitor *
+screen_get_monitor(lua_State *L, screen_t *screen)
+{
+	double cx, cy;
+
+	(void)L;
+
+	if (!screen || !screen->valid)
+		return NULL;
+
+	if (screen->monitor)
+		return screen->monitor;
+
+	cx = (double)(screen->geometry.x + screen->geometry.width / 2);
+	cy = (double)(screen->geometry.y + screen->geometry.height / 2);
+
+	return some_monitor_at(cx, cy);
+}
+
+/** Screen owning a point, fake screens included
+ *
+ * \param L Lua state
+ * \param x X coordinate
+ * \param y Y coordinate
+ * \param fallback Monitor whose screen is used when no screen exists at all
+ * \return Screen or NULL
+ */
+screen_t *
+screen_owner_of(lua_State *L, int x, int y, Monitor *fallback)
+{
+	screen_t *screen = luaA_screen_getbycoord(L, x, y);
+
+	if (screen)
+		return screen;
+
+	return fallback ? luaA_screen_get_by_monitor(L, fallback) : NULL;
+}
+
+/** Does a screen overlap a monitor
+ * \param L Lua state
+ * \param screen Screen to test
+ * \param m Monitor to test against
+ * \return true when the two areas intersect
+ */
+bool
+screen_intersects_monitor(lua_State *L, screen_t *screen, Monitor *m)
+{
+	struct wlr_box mbox;
+
+	(void)L;
+
+	if (!screen || !screen->valid || !m)
+		return false;
+
+	some_monitor_get_geometry(m, &mbox);
+
+	return (screen->geometry.x < mbox.x + mbox.width)
+	       && (screen->geometry.x + screen->geometry.width > mbox.x)
+	       && (screen->geometry.y < mbox.y + mbox.height)
+	       && (screen->geometry.y + screen->geometry.height > mbox.y);
+}
+
+/** Collect the screens overlapping a monitor
+ *
+ * With fake screens a monitor can carry more than one screen, so callers that
+ * used to resolve one screen per monitor have to walk all of them.
+ *
+ * \param L Lua state
+ * \param m Monitor to look at
+ * \param out Array filled with the matching screens
+ * \param max Capacity of \a out
+ * \return Number of screens written to \a out
+ */
+size_t
+screen_list_for_monitor(lua_State *L, Monitor *m, screen_t **out, size_t max)
+{
+	size_t i, found = 0;
+
+	if (!m || !out || max == 0)
+		return 0;
+
+	for (i = 0; i < screen_count && found < max; i++) {
+		screen_t *screen;
+
+		lua_rawgeti(L, LUA_REGISTRYINDEX, screen_refs[i]);
+		screen = (screen_t *)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+
+		if (screen_intersects_monitor(L, screen, m))
+			out[found++] = screen;
+	}
+
+	return found;
+}
+
 /** Handle screen removal (AwesomeWM pattern)
  * Called when a monitor is disconnected. Emits "removed" signal on the screen
  * instance and relocates clients to the nearest screen.
@@ -817,28 +923,44 @@ screen_update_workarea_ex(screen_t *screen, bool defer)
 void
 luaA_monitor_apply_drawin_struts(lua_State *L, Monitor *m, struct wlr_box *area)
 {
-	screen_t *screen;
+	screen_t *screens[8];
+	size_t count, i;
+	int top = 0, bottom = 0, left = 0, right = 0;
+	struct wlr_box mbox;
 
 	if (!m || !area)
 		return;
 
-	/* Find the screen object for this monitor */
-	screen = luaA_screen_get_by_monitor(L, m);
-	if (!screen || !screen->valid)
+	/* A split monitor carries several screens, so the usable area is what all
+	 * of their workareas leave over, edge by edge. With a single screen this
+	 * reduces to the old "use that screen's workarea" behaviour. */
+	count = screen_list_for_monitor(L, m, screens, sizeof(screens) / sizeof(screens[0]));
+	if (count == 0)
 		return;
 
-	/* Apply the screen's cached workarea which already includes drawin struts
-	 * The workarea is updated whenever drawin struts change via
-	 * screen_update_workarea() */
-	if (screen->workarea.width > 0 && screen->workarea.height > 0) {
-		/* Only apply if the workarea is smaller than current area (has struts) */
-		if (screen->workarea.y > area->y ||
-		    screen->workarea.x > area->x ||
-		    (screen->workarea.width < area->width) ||
-		    (screen->workarea.height < area->height)) {
-			*area = screen->workarea;
-		}
+	some_monitor_get_geometry(m, &mbox);
+
+	for (i = 0; i < count; i++) {
+		screen_t *screen = screens[i];
+
+		if (screen->workarea.width <= 0 || screen->workarea.height <= 0)
+			continue;
+
+		top = MAX(top, screen->workarea.y - screen->geometry.y);
+		bottom = MAX(bottom, (screen->geometry.y + screen->geometry.height)
+		                     - (screen->workarea.y + screen->workarea.height));
+		/* horizontal struts only count when the screen spans the monitor edge */
+		if (screen->geometry.x <= mbox.x)
+			left = MAX(left, screen->workarea.x - screen->geometry.x);
+		if (screen->geometry.x + screen->geometry.width >= mbox.x + mbox.width)
+			right = MAX(right, (screen->geometry.x + screen->geometry.width)
+			                   - (screen->workarea.x + screen->workarea.width));
 	}
+
+	area->x += left;
+	area->y += top;
+	area->width -= MIN(area->width, left + right);
+	area->height -= MIN(area->height, top + bottom);
 }
 
 /* ========================================================================
@@ -2256,17 +2378,8 @@ screen_area_in_screen(screen_t *s, area_t geom)
 Monitor *
 luaA_monitor_get_by_screen(lua_State *L, screen_t *screen)
 {
-	extern struct wl_list mons;
-	Monitor *m;
-
-	if (!screen)
-		return NULL;
-
-	wl_list_for_each(m, &mons, link) {
-		if (luaA_screen_get_by_monitor(L, m) == screen)
-			return m;
-	}
-	return NULL;
+	/* Resolves fake screens by geometry instead of returning NULL */
+	return screen_get_monitor(L, screen);
 }
 
 /** Move a client to a screen (AwesomeWM pattern)

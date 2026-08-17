@@ -1785,18 +1785,47 @@ client_on_selected_tags(client_t *c)
     if(!c->mon)
         return false;
 
-    /* Get screen object for this client's monitor */
+    /* Screens whose selected tags may make this client visible.
+     *
+     * The client's own screen comes first: a client sitting on a fake screen
+     * (one half of a split monitor) has to be checked against that half's tags,
+     * because looking only at the monitor's screen hides every client whose tag
+     * lives on a fake screen.
+     *
+     * The monitor's screen is still consulted as well. c->screen and the tags
+     * are updated by separate steps, so between "client moved to the other
+     * screen" and "client retagged there" neither view is complete on its own,
+     * and answering "not visible" in that window hides the client and makes
+     * focus requests for it fail. Visibility is a question where a false
+     * negative (a hidden, unfocusable client) costs far more than a false
+     * positive, so a match on either screen is enough. */
     L = globalconf_get_lua_State();
+    screen_t *candidates[2] = { NULL, NULL };
+    size_t candidate_count = 0;
+
+    if(c->screen && c->screen->valid)
+        candidates[candidate_count++] = c->screen;
+
     client_screen = luaA_screen_get_by_monitor(L, c->mon);
-    if(!client_screen)
+    if(client_screen && client_screen != candidates[0])
+        candidates[candidate_count++] = client_screen;
+
+    if(candidate_count == 0)
         return false;
 
     /* Iterate all tags, check if selected and contains this client */
     for(int i = 0; i < globalconf.tags.len; i++) {
         tag_t *tag = globalconf.tags.tab[i];
+        bool on_candidate = false;
 
-        /* Skip tags not on this client's screen */
-        if(tag->screen != client_screen)
+        /* Skip tags not on one of this client's candidate screens */
+        for(size_t s = 0; s < candidate_count; s++) {
+            if(tag->screen == candidates[s]) {
+                on_candidate = true;
+                break;
+            }
+        }
+        if(!on_candidate)
             continue;
 
         /* Skip unselected tags */

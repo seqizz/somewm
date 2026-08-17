@@ -238,9 +238,9 @@ tag_view(lua_State *L, int udx, bool view)
 
 		luaA_object_emit_signal(L, udx, "property::selected", 0);
 
-		/* Arrange the monitor for the tag's screen */
-		if (tag->screen && tag->screen->monitor)
-			some_monitor_arrange(tag->screen->monitor);
+		/* Arrange the monitor for the tag's screen. Resolved by geometry so
+		 * a tag living on a fake screen arranges its monitor too. */
+		some_monitor_arrange(screen_get_monitor(L, tag->screen));
 	}
 }
 
@@ -397,8 +397,8 @@ luaA_tag_set_mfact(lua_State *L, tag_t *tag)
 		luaA_awm_object_emit_signal(L, -3, "property::mfact", 0);
 
 		/* Trigger layout update if this tag is selected */
-		if (tag->selected && tag->screen && tag->screen->monitor) {
-			some_monitor_arrange(tag->screen->monitor);
+		if (tag->selected) {
+			some_monitor_arrange(screen_get_monitor(L, tag->screen));
 		}
 	}
 
@@ -435,8 +435,8 @@ luaA_tag_set_nmaster(lua_State *L, tag_t *tag)
 		luaA_awm_object_emit_signal(L, -3, "property::nmaster", 0);
 
 		/* Trigger layout update if this tag is selected */
-		if (tag->selected && tag->screen && tag->screen->monitor) {
-			some_monitor_arrange(tag->screen->monitor);
+		if (tag->selected) {
+			some_monitor_arrange(screen_get_monitor(L, tag->screen));
 		}
 	}
 

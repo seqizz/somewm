@@ -513,11 +513,11 @@ drawin_assign_screen(lua_State *L, drawin_t *drawin, int drawin_idx)
 		m = some_get_focused_monitor();
 	}
 
-	if (m) {
-		new_screen = luaA_screen_get_by_monitor(L, m);
-	} else {
-		new_screen = NULL;
-	}
+	/* Resolve by coordinates, not by monitor: a monitor can carry several
+	 * screens once Lua splits it with fake_add, and the drawin (wibar) has to
+	 * belong to the half it sits on, otherwise both halves' struts pile up on
+	 * the same screen and one half never gets a workarea. */
+	new_screen = screen_owner_of(L, drawin->x, drawin->y, m);
 
 	/* If screen changed, update and emit signal */
 	if (old_screen != new_screen) {

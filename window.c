@@ -152,6 +152,8 @@ arrange(Monitor *m)
 {
 	lua_State *L;
 	screen_t *screen;
+	screen_t *screens[8];
+	size_t screen_count, i;
 	Client *c;
 
 	if (!m || !m->wlr_output->enabled)
@@ -181,9 +183,10 @@ arrange(Monitor *m)
 		return;
 	}
 
-	/* Find screen_t for this Monitor */
-	screen = luaA_screen_get_by_monitor(L, m);
-	if (!screen || !screen->valid) {
+	/* A monitor can carry more than one screen once Lua splits it with
+	 * fake_add, and each of those screens runs its own layout. */
+	screen_count = screen_list_for_monitor(L, m, screens, LENGTH(screens));
+	if (screen_count == 0) {
 		return;
 	}
 
@@ -206,16 +209,22 @@ arrange(Monitor *m)
 		goto fallback;
 	}
 
-	/* Push screen as argument */
-	luaA_object_push(L, screen);
+	for (i = 0; i < screen_count; i++) {
+		screen = screens[i];
+		if (!screen || !screen->valid)
+			continue;
 
-	/* Call awful.layout.arrange(screen) */
-	if (lua_pcall(L, 1, 0, 0) != 0) {
-		lua_pop(L, 1);
+		/* arrange() is consumed by the call, so push a fresh copy per screen */
+		lua_pushvalue(L, -1);
+		luaA_object_push(L, screen);
+
+		if (lua_pcall(L, 1, 0, 0) != 0) {
+			lua_pop(L, 1);
+		}
 	}
 
 	/* Clean up stack */
-	lua_pop(L, 2);  /* Pop layout and awful */
+	lua_pop(L, 3);  /* Pop arrange, layout and awful */
 
 fallback:
 	/* Scene node visibility already updated at function start (Wayland-specific requirement) */
@@ -1634,8 +1643,14 @@ setmon(Client *c, Monitor *m, uint32_t newtags)
 	c->mon = m;
 	/* c->prev belongs to setfullscreen(); do not write it here. */
 
-	/* Update c->screen to match c->mon for Lua property access */
-	c->screen = luaA_screen_get_by_monitor(L, m);
+	/* Update c->screen to match c->mon for Lua property access.
+	 * Resolved from the client's own position so a client on a fake screen
+	 * (half of a split monitor) keeps that screen instead of being pulled back
+	 * to the monitor-backed one on every setmon(). */
+	c->screen = screen_owner_of(L,
+	                            c->geometry.x + c->geometry.width / 2,
+	                            c->geometry.y + c->geometry.height / 2,
+	                            m);
 
 	/* Emit property::screen signal if screen changed (AwesomeWM pattern).
 	 * This triggers Lua tag management (awful/tag.lua) to assign client

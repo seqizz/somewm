@@ -243,7 +243,10 @@ focus_restore(Monitor *m)
 
 	if (globalconf_L) {
 		lua_State *L = globalconf_get_lua_State();
-		screen_t *screen = luaA_screen_get_by_monitor(L, m);
+		/* Ask the screen under the cursor first: with a split monitor the
+		 * relevant half is the one being pointed at, not the monitor-backed
+		 * screen that happens to own the output. */
+		screen_t *screen = screen_owner_of(L, (int)cursor->x, (int)cursor->y, m);
 		if (screen) {
 			luaA_object_push(L, screen);
 			luaA_object_emit_signal(L, -1, "request::focus_restore", 0);
