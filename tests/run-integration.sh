@@ -37,8 +37,12 @@ if [ -z "$TEST_RC_LUA" ]; then
     TEST_RC_LUA="$ROOT_DIR/tests/rc.lua"
 fi
 
-# Setup Lua path to include tests directory
-export LUA_PATH="$ROOT_DIR/lua/?.lua;$ROOT_DIR/lua/?/init.lua;$ROOT_DIR/tests/?.lua;;"
+# Setup Lua path to include tests directory.
+# The inherited LUA_PATH is kept: in a nix devshell (and any other environment
+# where the Lua dependencies are not in the default search path) that is where
+# lgi lives, and replacing it with ";;" makes every config fail to load with
+# "module 'lgi' not found".
+export LUA_PATH="$ROOT_DIR/lua/?.lua;$ROOT_DIR/lua/?/init.lua;$ROOT_DIR/tests/?.lua;${LUA_PATH:-;}"
 
 # Wayland backend setup based on HEADLESS mode
 if [ "$HEADLESS" = 1 ]; then
