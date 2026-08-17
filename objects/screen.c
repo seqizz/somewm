@@ -144,8 +144,10 @@ luaA_screen_new(lua_State *L, Monitor *m, int index)
 	screen->lifecycle = SCREEN_LIFECYCLE_C;
 	screen->name = NULL;
 	screen->virtual_output = NULL;
+	screen->geometry_overridden = false;
 	some_monitor_get_geometry(m, &screen->geometry);
 	screen->workarea = screen->geometry;
+	screen->monitor_geometry = screen->geometry;
 
 	/* Store reference in regular registry to prevent GC and allow retrieval */
 	lua_pushvalue(L, -1);
@@ -712,6 +714,16 @@ luaA_screen_update_geometry(lua_State *L, screen_t *screen)
 
 	/* Get current geometry from monitor */
 	some_monitor_get_geometry(screen->monitor, &new_geom);
+
+	/* Lua owns this screen's geometry (fake_resize). Keep hands off unless the
+	 * monitor itself really changed (mode/position), in which case the split is
+	 * stale: drop the override and let Lua rebuild it from the new geometry. */
+	if (screen->geometry_overridden) {
+		if (wlr_box_equal(&screen->monitor_geometry, &new_geom))
+			return;
+		screen->geometry_overridden = false;
+	}
+	screen->monitor_geometry = new_geom;
 
 	/* Check if geometry changed */
 	if (!wlr_box_equal(&screen->geometry, &new_geom)) {
@@ -1724,6 +1736,8 @@ luaA_screen_fake_add(lua_State *L)
 	screen->workarea = screen->geometry;
 	screen->name = NULL;
 	screen->virtual_output = NULL;
+	screen->geometry_overridden = false;
+	screen->monitor_geometry = screen->geometry;
 	signal_array_init(&screen->signals);
 
 	/* Set metatable using class-based lookup (not named metatable) */
@@ -1836,6 +1850,13 @@ luaA_screen_fake_resize(lua_State *L)
 	if (!screen || !screen->valid) {
 		return 0;
 	}
+
+	/* Resizing a monitor-backed screen (awful.screen.split shrinking the real
+	 * screen to make room for a fake one) has to survive updatemons(), which
+	 * otherwise restores the geometry from the monitor on every output event
+	 * and leaves the two screens overlapping. */
+	if (screen->monitor)
+		screen->geometry_overridden = true;
 
 	/* Save old geometry for signal */
 	old_geometry = screen->geometry;

@@ -30,6 +30,11 @@ typedef struct screen_t {
 	struct wlr_box workarea;       /* Cached workarea (geometry minus struts) */
 	char *name;                    /* User-assigned screen name */
 	struct output_t *virtual_output; /* Virtual output for fake screens (NULL for real screens) */
+	bool geometry_overridden;      /* Lua called fake_resize() on this monitor-backed
+	                                * screen (e.g. awful.screen.split); the monitor
+	                                * geometry must not overwrite it again */
+	struct wlr_box monitor_geometry; /* Last geometry seen from the monitor, used to
+	                                  * notice a real mode change while overridden */
 } screen_t;
 
 /* Metatable name for screen userdata */
