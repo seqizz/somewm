@@ -713,14 +713,14 @@ updatemons(struct wl_listener *listener, void *data)
 			screen_t *screen = luaA_screen_get_by_monitor(globalconf_L, m);
 			if (!screen && globalconf_L) {
 				/* Re-enabled monitor has no screen (removed during disable).
-				 * Create a fresh one — treated like a hotplug. */
-				Monitor *tmp;
-				int screen_index = 1;
-				wl_list_for_each(tmp, &mons, link) {
-					if (tmp != m && luaA_screen_get_by_monitor(globalconf_L, tmp))
-						screen_index++;
-				}
-				screen = luaA_screen_new(globalconf_L, m, screen_index);
+				 * Create a fresh one — treated like a hotplug.
+				 *
+				 * The index argument is a hint only: luaA_screen_new() appends
+				 * and sets the index from the resulting position. Counting
+				 * monitors here would skip fake screens (they have no monitor)
+				 * and produce an index another screen already uses, which makes
+				 * the screen iterator loop forever. */
+				screen = luaA_screen_new(globalconf_L, m, 0);
 				if (screen) {
 					lua_pop(globalconf_L, 1);
 					m->needs_screen_added = 1;

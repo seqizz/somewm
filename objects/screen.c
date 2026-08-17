@@ -169,6 +169,14 @@ luaA_screen_new(lua_State *L, Monitor *m, int index)
 	}
 	screen_refs[screen_count++] = ref;
 
+	/* The screen is appended, so its position in screen_refs is the count, and
+	 * that position is what `index` must report. The caller's index argument is
+	 * only a hint: callers that derive it themselves (e.g. monitor.c counting
+	 * monitors on hotplug) cannot see fake screens, and a wrong index here is
+	 * not cosmetic — the screen iterator walks the list by index, so a duplicate
+	 * makes `for s in screen do` in Lua loop forever. */
+	screen->index = (int)screen_count;
+
 	/* Screen userdata is still on stack for caller */
 	return screen;
 }
@@ -1967,7 +1975,30 @@ luaA_screen_call(lua_State *L)
 			lua_pushnil(L);
 			return 1;
 		}
-		index = prev->index;
+		/* Look up prev's actual position in screen_refs rather than trusting
+		 * prev->index. A stale or duplicated index makes this iterator hand out
+		 * the same screen forever, so `for s in screen do` in Lua never
+		 * terminates: the compositor spins in Lua, and input plus VT switching
+		 * die with it. The position in screen_refs is authoritative, the index
+		 * field is only a cache of it. */
+		index = -1;
+		for (size_t i = 0; i < screen_count; i++) {
+			screen_t *cur;
+
+			lua_rawgeti(L, LUA_REGISTRYINDEX, screen_refs[i]);
+			cur = (screen_t *)lua_touserdata(L, -1);
+			lua_pop(L, 1);
+
+			if (cur == prev) {
+				index = (int)i + 1;
+				break;
+			}
+		}
+		if (index < 0) {
+			/* prev was removed mid-iteration, stop instead of restarting */
+			lua_pushnil(L);
+			return 1;
+		}
 	}
 
 	/* Return next screen */
