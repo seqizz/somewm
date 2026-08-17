@@ -815,6 +815,11 @@ updatemons(struct wl_listener *listener, void *data)
 		struct wlr_surface *surf;
 		foreach(client, globalconf.clients) {
 			c = *client;
+			/* Unmanaged surfaces are meant to have no monitor; adopting
+			 * them puts them into the geometry refresh pass, which then
+			 * touches border rects they never got. */
+			if (client_is_unmanaged(c))
+				continue;
 			if (!c->mon && (surf = client_surface(c)) && surf->mapped) {
 				wlr_log(WLR_ERROR, "[HOTPLUG] updatemons orphan: %s → %s",
 					client_get_title(c) ? client_get_title(c) : "?",

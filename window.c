@@ -1322,6 +1322,14 @@ apply_geometry_to_wlroots(Client *c)
 	if (!c->scene || !client_surface(c) || !client_surface(c)->mapped)
 		return;
 
+	/* Unmanaged (override_redirect) surfaces are positioned by the client and
+	 * never get border rects (see the early return in the map path), so there
+	 * is nothing to apply here and c->border[] would be NULL. They can reach
+	 * this point because updatemons() adopts every monitor-less mapped client
+	 * onto selmon when outputs change. */
+	if (client_is_unmanaged(c) || !c->border[0])
+		return;
+
 	/* Get titlebar sizes - they occupy space inside geometry.
 	 * When fullscreen, ignore titlebar sizes - surface should cover entire geometry. */
 	titlebar_left = c->fullscreen ? 0 : c->titlebar[CLIENT_TITLEBAR_LEFT].size;
