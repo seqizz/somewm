@@ -1153,7 +1153,7 @@ mapnotify(struct wl_listener *listener, void *data)
 			ready = (c->scene != NULL);
 		else
 #endif
-			ready = client_surface(c)->mapped;
+			ready = client_surface(c) && client_surface(c)->mapped;
 		if (ready && seat->keyboard_state.focused_surface != client_surface(c)) {
 #ifdef XWAYLAND
 			if (c->client_type == X11)
@@ -1503,8 +1503,12 @@ void
 resize(Client *c, struct wlr_box geo, int interact)
 {
 	struct wlr_box *bbox;
+	struct wlr_surface *surface = client_surface(c);
 
-	if (!c->mon || !client_surface(c)->mapped)
+	/* client_surface() is NULL before the first map and after unmap, and
+	 * closemon() feeds every client of a disappearing monitor through
+	 * setmon() -> resize(), teardown candidates included */
+	if (!c->mon || !surface || !surface->mapped)
 		return;
 
 	struct wlr_box old_geometry = c->geometry;
@@ -1570,9 +1574,12 @@ void
 setfullscreen(Client *c, int fullscreen)
 {
 	int was_fullscreen = c->fullscreen;
+	struct wlr_surface *surface = client_surface(c);
 
 	c->fullscreen = fullscreen;
-	if (!c->mon || !client_surface(c)->mapped)
+	/* client_surface() is NULL during teardown, and closemon() reaches this
+	 * through setmon() for every client of a disappearing monitor */
+	if (!c->mon || !surface || !surface->mapped)
 		return;
 
 	/* Fullscreen is mutually exclusive with maximized states */
